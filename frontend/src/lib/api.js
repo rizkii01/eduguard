@@ -1,7 +1,12 @@
 // Jika VITE_API_URL tidak diset -> lokal development (http://127.0.0.1:8000).
 // Jika diset kosong ("" saat Docker/Nginx) -> same-origin, proxied via /api dan /health.
 const RAW_URL = import.meta.env.VITE_API_URL
-const BASE_URL = RAW_URL === undefined ? 'http://127.0.0.1:8000' : RAW_URL.replace(/\/$/, '')
+
+const BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  "http://127.0.0.1:8000"
+).replace(/\/$/, "");
+
 const TOKEN_KEY = 'eduguard_token'
 
 export function getToken() {
