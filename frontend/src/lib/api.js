@@ -3,11 +3,12 @@
 const RAW_URL = import.meta.env.VITE_API_URL
 
 const BASE_URL = (
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000"
+  RAW_URL === undefined
+    ? "http://127.0.0.1:8000"
+    : RAW_URL.trim()
 ).replace(/\/$/, "");
 
-const TOKEN_KEY = 'eduguard_token'
+const TOKEN_KEY = "eduguard_token";
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY)
