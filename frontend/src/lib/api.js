@@ -49,6 +49,7 @@ export const api = {
   stats: () => request('/api/stats'),
   students: () => request('/api/students'),
   createStudent: (payload) => request('/api/students', { method: 'POST', body: payload }),
+  importStudents: (students) => request('/api/students/import', { method: 'POST', body: { students } }),
   updateStudent: (id, payload) => request(`/api/students/${encodeURIComponent(id)}`, { method: 'PUT', body: payload }),
   deleteStudent: (id) => request(`/api/students/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   symptoms: () => request('/api/symptoms'),
@@ -62,5 +63,25 @@ export const api = {
   diagnose: (payload) => request('/api/diagnose', { method: 'POST', body: payload }),
   consultations: () => request('/api/consultations'),
   createConsultation: (payload) => request('/api/consultations', { method: 'POST', body: payload }),
+  batchConsultations: (items) => request('/api/consultations/batch', { method: 'POST', body: { items } }),
   backups: () => request('/api/backups'),
+  createBackup: () => request('/api/backups', { method: 'POST' }),
+  downloadBackup: async (id, fileName) => {
+    const headers = {}
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await fetch(`${BASE_URL}/api/backups/${encodeURIComponent(id)}/download`, { headers })
+    if (!res.ok) {
+      let msg = `Gagal mengunduh backup (${res.status})`
+      try { const d = await res.json(); if (typeof d?.detail === 'string') msg = d.detail } catch { /* empty */ }
+      throw new ApiError(msg, res.status)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName || `backup-${id}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  },
 }

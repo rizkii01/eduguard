@@ -6,6 +6,14 @@ services:
       - ./backend/.env
     ports:
       - "8000:8000"
+    volumes:
+      - backups_data:/app/backups
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
   web:
@@ -15,7 +23,11 @@ services:
         VITE_API_URL: ""
     container_name: eduguard-web
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
       - "8080:80"
     restart: unless-stopped
+
+volumes:
+  backups_data:

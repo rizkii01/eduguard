@@ -292,7 +292,7 @@ export default function KnowledgeBase({
               <div>
                 <h3 className="modal-title">Hapus {confirm.type === 'symptom' ? 'Gejala' : 'Aturan'}</h3>
                 <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', marginTop: 6, lineHeight: 1.7 }}>
-                  Hapus <strong style={{ color: 'var(--ink)' }}>{confirm.item.code}</strong>? Perubahan ini akan memengaruhi hasil inferensi pada mode demo.
+                  Hapus <strong style={{ color: 'var(--ink)' }}>{confirm.item.code}</strong>? Perubahan ini akan langsung memengaruhi hasil inferensi berikutnya.
                 </p>
               </div>
             </div>

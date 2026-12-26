@@ -4,16 +4,20 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from sqlalchemy import func
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from . import models, schemas
+from .backup_utils import BACKUP_DIR, dump_database_to_file
 from .core.config import CORS_ORIGINS
 from .core.database import Base, engine, get_db
 from .core.security import create_access_token, get_current_user, require_admin, verify_password
 from .inference import run_inference
 from .seed import seed_database
+
+START_TIME = time.monotonic()
+VALID_RISK_LEVELS = {"Rendah", "Sedang", "Tinggi"}
 
 Base.metadata.create_all(bind=engine)
 
@@ -63,15 +67,23 @@ def on_startup():
 # ---------- Health & Monitoring (Cloud) ----------
 @app.get("/health", tags=["Cloud"])
 def health(db: Session = Depends(get_db)):
+    db_latency_ms = None
     try:
-        db.execute(func.now())
+        t0 = time.perf_counter()
+        db.execute(text("SELECT 1"))
+        db_latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         db_ok = True
     except Exception:
         db_ok = False
+    dialect = engine.dialect.name
+    db_engine = "PostgreSQL" if dialect == "postgresql" else "SQLite" if dialect == "sqlite" else dialect
     return {
         "status": "ok" if db_ok else "degraded",
         "api": "online",
         "database": "connected" if db_ok else "disconnected",
+        "db_engine": db_engine,
+        "db_latency_ms": db_latency_ms,
+        "uptime_seconds": round(time.monotonic() - START_TIME),
         "service": "EduGuard API",
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
@@ -106,12 +118,13 @@ def list_students(db: Session = Depends(get_db), _=Depends(get_current_user)):
 
 
 @app.post("/api/students", response_model=schemas.StudentOut, status_code=201, tags=["Students"])
-def create_student(payload: schemas.StudentIn, db: Session = Depends(get_db), current=Depends(get_current_user)):
+def create_student(payload: schemas.StudentIn, db: Session = Depends(get_db), current=Depends(require_admin)):
+    nim = payload.nim.strip()
     sid = payload.id or f"S{uuid.uuid4().hex[:6].upper()}"
-    if db.get(models.Student, sid) or db.query(models.Student).filter_by(nim=payload.nim).first():
+    if db.get(models.Student, sid) or db.query(models.Student).filter_by(nim=nim).first():
         raise HTTPException(status_code=409, detail="NIM atau ID mahasiswa sudah terdaftar")
     s = models.Student(
-        id=sid, nim=payload.nim, name=payload.name, program_study=payload.prodi,
+        id=sid, nim=nim, name=payload.name.strip(), program_study=payload.prodi.strip(),
         cohort_year=payload.angkatan, semester=payload.semester, ipk=payload.ipk,
         ips=payload.ips, status=payload.status, advisor_id=current.id,
     )
@@ -121,12 +134,51 @@ def create_student(payload: schemas.StudentIn, db: Session = Depends(get_db), cu
     return student_to_out(s)
 
 
+@app.post("/api/students/import", tags=["Students"])
+def import_students(payload: schemas.StudentImportRequest, db: Session = Depends(get_db), current=Depends(require_admin)):
+    inserted = []
+    skipped = []
+    existing_nims = {row[0] for row in db.query(models.Student.nim).all()}
+    for item in payload.students:
+        nim = item.nim.strip()
+        name = item.name.strip()
+        if not nim or not name:
+            skipped.append({"nim": nim or "(kosong)", "reason": "NIM atau nama kosong"})
+            continue
+        if nim in existing_nims:
+            skipped.append({"nim": nim, "reason": "NIM sudah terdaftar"})
+            continue
+        sid = item.id or f"S{uuid.uuid4().hex[:6].upper()}"
+        s = models.Student(
+            id=sid, nim=nim, name=name, program_study=(item.prodi or "Sistem Informasi").strip(),
+            cohort_year=item.angkatan, semester=item.semester,
+            ipk=item.ipk, ips=item.ips, status=item.status or "Aktif",
+            advisor_id=current.id,
+        )
+        db.add(s)
+        existing_nims.add(nim)
+        inserted.append(s)
+    db.commit()
+    for s in inserted:
+        db.refresh(s)
+    return {
+        "inserted_count": len(inserted),
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+        "students": [student_to_out(s) for s in inserted],
+    }
+
+
 @app.put("/api/students/{student_id}", response_model=schemas.StudentOut, tags=["Students"])
-def update_student(student_id: str, payload: schemas.StudentIn, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def update_student(student_id: str, payload: schemas.StudentIn, db: Session = Depends(get_db), _=Depends(require_admin)):
     s = db.get(models.Student, student_id)
     if not s:
         raise HTTPException(status_code=404, detail="Mahasiswa tidak ditemukan")
-    s.nim, s.name, s.program_study = payload.nim, payload.name, payload.prodi
+    new_nim = payload.nim.strip()
+    dup = db.query(models.Student).filter(models.Student.nim == new_nim, models.Student.id != student_id).first()
+    if dup:
+        raise HTTPException(status_code=409, detail="NIM sudah digunakan mahasiswa lain")
+    s.nim, s.name, s.program_study = new_nim, payload.name.strip(), payload.prodi.strip()
     s.cohort_year, s.semester, s.ipk, s.ips, s.status = payload.angkatan, payload.semester, payload.ipk, payload.ips, payload.status
     db.commit()
     db.refresh(s)
@@ -138,6 +190,12 @@ def delete_student(student_id: str, db: Session = Depends(get_db), _=Depends(req
     s = db.get(models.Student, student_id)
     if not s:
         raise HTTPException(status_code=404, detail="Mahasiswa tidak ditemukan")
+    has_consult = db.query(models.Consultation.id).filter_by(student_id=student_id).first()
+    if has_consult:
+        raise HTTPException(
+            status_code=409,
+            detail="Mahasiswa tidak dapat dihapus karena masih memiliki riwayat evaluasi.",
+        )
     db.delete(s)
     db.commit()
     return {"message": "Mahasiswa dihapus"}
@@ -181,12 +239,33 @@ def delete_symptom(symptom_id: str, db: Session = Depends(get_db), _=Depends(req
     g = db.get(models.Symptom, symptom_id)
     if not g:
         raise HTTPException(status_code=404, detail="Gejala tidak ditemukan")
+    used_by = [r.rule_code for r in db.query(models.Rule).all() if g.code in (r.conditions_json or [])]
+    if used_by:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Gejala {g.code} masih dipakai oleh aturan: {', '.join(used_by)}. Hapus/ubah aturan tersebut terlebih dahulu.",
+        )
     db.delete(g)
     db.commit()
     return {"message": "Gejala dihapus"}
 
 
 # ---------- Rules (FR-05) ----------
+def _validate_rule_payload(payload: schemas.RuleIn, db: Session) -> list[str]:
+    conditions = [c.strip().upper() for c in payload.conditions if c and c.strip()]
+    if not conditions:
+        raise HTTPException(status_code=400, detail="Aturan harus memiliki minimal 1 kode gejala")
+    # Deduplicate while preserving order
+    conditions = list(dict.fromkeys(conditions))
+    valid_codes = {row[0] for row in db.query(models.Symptom.code).all()}
+    missing = [c for c in conditions if c not in valid_codes]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Kode gejala tidak ditemukan: {', '.join(missing)}")
+    if payload.conclusion not in VALID_RISK_LEVELS:
+        raise HTTPException(status_code=400, detail="Kesimpulan harus Rendah, Sedang, atau Tinggi")
+    return conditions
+
+
 def rule_to_out(r: models.Rule) -> schemas.RuleOut:
     return schemas.RuleOut(id=r.id, code=r.rule_code, conditions=r.conditions_json, conclusion=r.conclusion_level, baseCf=r.base_cf, recommendation=r.recommendation)
 
@@ -201,7 +280,8 @@ def create_rule(payload: schemas.RuleIn, db: Session = Depends(get_db), _=Depend
     code = payload.code.strip().upper()
     if db.query(models.Rule).filter_by(rule_code=code).first():
         raise HTTPException(status_code=409, detail="Kode aturan sudah ada")
-    r = models.Rule(id=code, rule_code=code, conditions_json=payload.conditions, conclusion_level=payload.conclusion, base_cf=payload.baseCf, recommendation=payload.recommendation)
+    conditions = _validate_rule_payload(payload, db)
+    r = models.Rule(id=code, rule_code=code, conditions_json=conditions, conclusion_level=payload.conclusion, base_cf=payload.baseCf, recommendation=payload.recommendation)
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -213,7 +293,8 @@ def update_rule(rule_id: str, payload: schemas.RuleIn, db: Session = Depends(get
     r = db.get(models.Rule, rule_id)
     if not r:
         raise HTTPException(status_code=404, detail="Aturan tidak ditemukan")
-    r.rule_code, r.conditions_json, r.conclusion_level, r.base_cf, r.recommendation = payload.code.strip().upper(), payload.conditions, payload.conclusion, payload.baseCf, payload.recommendation
+    conditions = _validate_rule_payload(payload, db)
+    r.rule_code, r.conditions_json, r.conclusion_level, r.base_cf, r.recommendation = payload.code.strip().upper(), conditions, payload.conclusion, payload.baseCf, payload.recommendation
     db.commit()
     db.refresh(r)
     return rule_to_out(r)
@@ -278,6 +359,46 @@ def create_consultation(payload: schemas.ConsultationIn, db: Session = Depends(g
     return consultation_to_out(c)
 
 
+@app.post("/api/consultations/batch", tags=["Consultations"])
+def batch_consultations(payload: schemas.ConsultationBatchRequest, db: Session = Depends(get_db), current=Depends(get_current_user)):
+    symptoms = db.query(models.Symptom).all()
+    rules = db.query(models.Rule).all()
+    created = []
+    skipped = []
+    year = datetime.now(timezone.utc).year
+
+    for item in payload.items:
+        student = db.get(models.Student, item.student_id)
+        if not student:
+            student = db.query(models.Student).filter_by(nim=item.student_id).first()
+        if not student:
+            skipped.append({"student_id": item.student_id, "reason": "Mahasiswa tidak ditemukan"})
+            continue
+
+        result = run_inference(item.facts, symptoms, rules)
+        cid = f"K-{year}-{uuid.uuid4().hex[:6].upper()}"
+        c = models.Consultation(
+            id=cid, student_id=student.id, semester=item.semester,
+            final_risk_level=result["finalRisk"], final_cf=result["finalCf"],
+            triggered_rules_json=[t["ruleCode"] for t in result["triggered"]],
+            trace_json=result["triggered"], facts_json=item.facts,
+            recommendation=result["recommendation"], evaluated_by=current.id,
+            evaluator_name=current.name,
+        )
+        db.add(c)
+        created.append(c)
+
+    db.commit()
+    for c in created:
+        db.refresh(c)
+    return {
+        "created_count": len(created),
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+        "consultations": [consultation_to_out(c) for c in created],
+    }
+
+
 # ---------- Backup logs & Status (FR-07) ----------
 @app.get("/api/backups", response_model=list[schemas.BackupOut], tags=["Cloud"])
 def list_backups(db: Session = Depends(get_db), _=Depends(get_current_user)):
@@ -289,6 +410,42 @@ def list_backups(db: Session = Depends(get_db), _=Depends(get_current_user)):
         )
         for b in rows
     ]
+
+
+@app.post("/api/backups", response_model=schemas.BackupOut, status_code=201, tags=["Cloud"])
+def create_backup(db: Session = Depends(get_db), _=Depends(require_admin)):
+    now = datetime.now(timezone.utc)
+    stamp = now.strftime("%Y-%m-%d_%H%M%S")
+    file_name = f"eduguard_db_{stamp}.json"
+    out_path = BACKUP_DIR / file_name
+    _, size_kb = dump_database_to_file(db, out_path)
+    bid = f"B-{uuid.uuid4().hex[:6].upper()}"
+    log = models.BackupLog(
+        id=bid,
+        file_name=file_name,
+        storage_path="local / backups",
+        status="Berhasil",
+        size_kb=size_kb,
+        created_at=now,
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+    return schemas.BackupOut(
+        id=log.id, fileName=log.file_name, storage=log.storage_path,
+        status=log.status, sizeKb=log.size_kb, createdAt=log.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+    )
+
+
+@app.get("/api/backups/{backup_id}/download", tags=["Cloud"])
+def download_backup(backup_id: str, db: Session = Depends(get_db), _=Depends(require_admin)):
+    log = db.get(models.BackupLog, backup_id)
+    if not log:
+        raise HTTPException(status_code=404, detail="Log backup tidak ditemukan")
+    file_path = BACKUP_DIR / log.file_name
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File backup lokal tidak tersedia (mungkin hanya log historis/eksternal)")
+    return FileResponse(file_path, media_type="application/json", filename=log.file_name)
 
 
 @app.get("/api/stats", tags=["Dashboard"])

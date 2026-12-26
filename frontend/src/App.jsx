@@ -132,6 +132,17 @@ export default function App() {
     const created = await wrap(() => api.createStudent(payload), 'Mahasiswa berhasil ditambahkan')
     setStudents((prev) => [created, ...prev])
   }
+  const handleImportStudents = async (rows) => {
+    const res = await wrap(
+      () => api.importStudents(rows),
+      null,
+    )
+    if (res?.students?.length) {
+      setStudents((prev) => [...res.students, ...prev])
+    }
+    showSuccess(`Impor selesai: ${res.inserted_count} ditambahkan, ${res.skipped_count} dilewati`)
+    return res
+  }
   const handleUpdateStudent = async (id, payload) => {
     const updated = await wrap(() => api.updateStudent(id, payload), 'Data mahasiswa diperbarui')
     setStudents((prev) => prev.map((s) => (s.id === id ? updated : s)))
@@ -139,6 +150,19 @@ export default function App() {
   const handleDeleteStudent = async (id) => {
     await wrap(() => api.deleteStudent(id), 'Mahasiswa dihapus')
     setStudents((prev) => prev.filter((s) => s.id !== id))
+  }
+  const handleCreateBackup = async () => {
+    const created = await wrap(() => api.createBackup(), 'Backup database berhasil dibuat')
+    setBackups((prev) => [created, ...prev])
+    return created
+  }
+  const handleBatchConsultations = async (items) => {
+    const res = await wrap(() => api.batchConsultations(items), null)
+    if (res?.consultations?.length) {
+      setConsultations((prev) => [...res.consultations, ...prev])
+    }
+    showSuccess(`Evaluasi batch selesai: ${res.created_count} berhasil, ${res.skipped_count} dilewati`)
+    return res
   }
 
   const handleAddSymptom = async (payload) => {
@@ -198,10 +222,8 @@ export default function App() {
             path="konsultasi"
             element={
               <Consultation
-                user={user}
                 students={students}
                 symptoms={symptoms}
-                rules={rules}
                 onSave={handleSaveConsultation}
                 onError={showError}
               />
@@ -214,8 +236,10 @@ export default function App() {
                 students={students}
                 canManage={user?.role === 'Admin / Pakar'}
                 onAdd={handleCreateStudent}
+                onImport={handleImportStudents}
                 onUpdate={handleUpdateStudent}
                 onDelete={handleDeleteStudent}
+                onError={showError}
               />
             }
           />
@@ -235,8 +259,29 @@ export default function App() {
               />
             }
           />
-          <Route path="riwayat" element={<History consultations={consultations} />} />
-          <Route path="infrastruktur" element={<CloudStatus backups={backups} apiOnline={apiOnline} onRefresh={loadAll} />} />
+          <Route
+            path="riwayat"
+            element={
+              <History
+                consultations={consultations}
+                onBatchImport={handleBatchConsultations}
+                onError={showError}
+              />
+            }
+          />
+          <Route
+            path="infrastruktur"
+            element={
+              <CloudStatus
+                backups={backups}
+                canManage={user?.role === 'Admin / Pakar'}
+                apiOnline={apiOnline}
+                onRefresh={loadAll}
+                onCreateBackup={handleCreateBackup}
+                onError={showError}
+              />
+            }
+          />
         </Route>
         <Route path="*" element={<Navigate to={user ? '/' : '/login'} replace />} />
       </Routes>

@@ -1,0 +1,7 @@
+.venv
+__pycache__
+*.py[cod]
+.env
+*.db
+backups
+smoke_test.py

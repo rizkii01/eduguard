@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
-import { IconSearch, IconDownload, IconEye, IconX, IconFileText } from '../components/Icons'
+import { useMemo, useRef, useState } from 'react'
+import { IconSearch, IconDownload, IconEye, IconX } from '../components/Icons'
+import { exportCsv as downloadCsv, exportJson } from '../lib/csv'
 
 function RiskBadge({ level }) {
   const cls = level === 'Tinggi' ? 'badge-risk-tinggi' : level === 'Sedang' ? 'badge-risk-sedang' : 'badge-risk-rendah'
@@ -10,31 +11,57 @@ function formatDate(iso) {
   return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-export default function History({ consultations }) {
+export default function History({ consultations, onBatchImport, onError }) {
   const [query, setQuery] = useState('')
   const [riskFilter, setRiskFilter] = useState('Semua')
+  const [semesterFilter, setSemesterFilter] = useState('Semua')
   const [selected, setSelected] = useState(null)
+  const [importing, setImporting] = useState(false)
+  const fileRef = useRef(null)
+
+  const semesters = useMemo(() => {
+    const unique = Array.from(new Set(consultations.map((c) => c.semester).filter(Boolean)))
+    return unique.sort().reverse()
+  }, [consultations])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return consultations.filter((c) => {
       const matchQ = !q || c.studentName.toLowerCase().includes(q) || c.nim.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)
       const matchR = riskFilter === 'Semua' || c.risk === riskFilter
-      return matchQ && matchR
+      const matchS = semesterFilter === 'Semua' || c.semester === semesterFilter
+      return matchQ && matchR && matchS
     })
-  }, [consultations, query, riskFilter])
+  }, [consultations, query, riskFilter, semesterFilter])
 
   const exportCsv = () => {
     const header = ['ID', 'Tanggal', 'NIM', 'Nama', 'Semester', 'Risiko', 'CF', 'Rule Terpicu', 'Evaluator', 'Rekomendasi']
     const rows = filtered.map((c) => [c.id, c.date, c.nim, c.studentName, c.semester, c.risk, c.cf, (c.triggered || []).join('; '), c.evaluator, c.recommendation])
-    const csv = [header, ...rows].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'riwayat-evaluasi-eduguard.csv'
-    a.click()
-    URL.revokeObjectURL(url)
+    downloadCsv(header, rows, 'riwayat-evaluasi-eduguard.csv')
+  }
+
+  const handleExportJson = () => {
+    exportJson(filtered, 'riwayat-evaluasi-eduguard.json')
+  }
+
+  const handleBatchJson = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !onBatchImport) return
+    setImporting(true)
+    try {
+      const parsed = JSON.parse(await file.text())
+      const items = Array.isArray(parsed) ? parsed : parsed.items || []
+      if (!items.length) {
+        onError?.(new Error('File JSON kosong. Format: [{"student_id":"S01","semester":"2025/2026 Genap","facts":{"G01":1.0}}]'))
+        return
+      }
+      await onBatchImport(items)
+    } catch (err) {
+      onError?.(err)
+    } finally {
+      setImporting(false)
+    }
   }
 
   return (
@@ -47,10 +74,22 @@ export default function History({ consultations }) {
           <h1 className="page-title">Riwayat Evaluasi</h1>
           <p className="page-desc">Lihat hasil konsultasi yang tersimpan, termasuk tingkat risiko, CF, rule yang terpicu, dan rekomendasi.</p>
         </div>
-        <button className="btn btn-secondary" onClick={exportCsv}>
-          <IconDownload width={16} height={16} />
-          Ekspor CSV
-        </button>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <input ref={fileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleBatchJson} />
+          <button className="btn btn-secondary" onClick={exportCsv}>
+            <IconDownload width={16} height={16} />
+            Ekspor CSV
+          </button>
+          <button className="btn btn-secondary" onClick={handleExportJson}>
+            <IconDownload width={16} height={16} />
+            Ekspor JSON
+          </button>
+          {onBatchImport && (
+            <button className="btn btn-primary" onClick={() => fileRef.current?.click()} disabled={importing}>
+              {importing ? 'Memproses...' : 'Impor Batch JSON'}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="card">
@@ -64,7 +103,11 @@ export default function History({ consultations }) {
               <span className="search-input-icon"><IconSearch width={16} height={16} /></span>
               <input className="input search-input" placeholder="Cari nama, NIM, atau ID..." value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
-            <select className="select" style={{ width: 'auto', minWidth: 160 }} value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)}>
+            <select className="select" style={{ width: 'auto', minWidth: 170 }} value={semesterFilter} onChange={(e) => setSemesterFilter(e.target.value)}>
+              <option value="Semua">Semua Semester</option>
+              {semesters.map((sem) => <option key={sem} value={sem}>{sem}</option>)}
+            </select>
+            <select className="select" style={{ width: 'auto', minWidth: 150 }} value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)}>
               <option>Semua</option>
               <option>Tinggi</option>
               <option>Sedang</option>

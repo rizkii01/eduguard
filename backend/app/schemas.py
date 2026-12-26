@@ -14,6 +14,13 @@ class LoginResponse(BaseModel):
     user: "UserOut"
 
 
+class UserCreate(BaseModel):
+    name: str
+    email: str
+    password: str = Field(min_length=6)
+    role: str = "Dosen Wali"
+
+
 class UserOut(BaseModel):
     id: int
     name: str
@@ -34,6 +41,9 @@ class StudentIn(BaseModel):
     ipk: float
     ips: float
     status: str = "Aktif"
+
+class StudentImportRequest(BaseModel):
+    students: list[StudentIn] = Field(default_factory=list)
 
 class StudentOut(BaseModel):
     id: str
@@ -89,6 +99,9 @@ class ConsultationIn(BaseModel):
     student_id: str
     semester: str = "2025/2026 Genap"
     facts: dict[str, float] = Field(default_factory=dict)
+
+class ConsultationBatchRequest(BaseModel):
+    items: list[ConsultationIn] = Field(default_factory=list)
 
 class ConsultationOut(BaseModel):
     id: str

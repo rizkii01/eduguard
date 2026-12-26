@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { IconPlus, IconSearch, IconEdit, IconTrash, IconX, IconDownload } from '../components/Icons'
+import { exportCsv as downloadCsv, exportJson, parseCsvObjects } from '../lib/csv'
 
 const emptyForm = { nim: '', name: '', prodi: 'Sistem Informasi', angkatan: 2023, semester: 4, ipk: '', ips: '', status: 'Aktif' }
 
@@ -13,12 +14,14 @@ function StatusBadge({ status }) {
   return <span className={`badge ${map[status] || 'badge-neutral'}`}><span className="badge-dot" />{status}</span>
 }
 
-export default function Students({ students, canManage = true, onAdd, onUpdate, onDelete }) {
+export default function Students({ students, canManage = true, onAdd, onImport, onUpdate, onDelete, onError }) {
   const [query, setQuery] = useState('')
   const [filterStatus, setFilterStatus] = useState('Semua')
   const [modal, setModal] = useState(null) // {mode:'add'} | {mode:'edit', data}
   const [form, setForm] = useState(emptyForm)
   const [confirmDelete, setConfirmDelete] = useState(null)
+  const [importing, setImporting] = useState(false)
+  const fileRef = useRef(null)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -57,14 +60,48 @@ export default function Students({ students, canManage = true, onAdd, onUpdate, 
   const exportCsv = () => {
     const header = ['NIM', 'Nama', 'Program Studi', 'Angkatan', 'Semester', 'IPK', 'IPS', 'Status']
     const rows = filtered.map((s) => [s.nim, s.name, s.prodi, s.angkatan, s.semester, s.ipk, s.ips, s.status])
-    const csv = [header, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'data-mahasiswa-eduguard.csv'
-    a.click()
-    URL.revokeObjectURL(url)
+    downloadCsv(header, rows, 'data-mahasiswa-eduguard.csv')
+  }
+
+  const handleExportJson = () => {
+    exportJson(filtered, 'data-mahasiswa-eduguard.json')
+  }
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !onImport) return
+    setImporting(true)
+    try {
+      const text = await file.text()
+      let rawRows = []
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(text)
+        rawRows = Array.isArray(parsed) ? parsed : parsed.students || []
+      } else {
+        rawRows = parseCsvObjects(text)
+      }
+      const normalized = rawRows.map((r) => ({
+        nim: String(r.nim ?? r.NIM ?? '').trim(),
+        name: String(r.name ?? r.nama ?? r.Nama ?? '').trim(),
+        prodi: String(r.prodi ?? r['program studi'] ?? r.program_study ?? 'Sistem Informasi').trim(),
+        angkatan: Number(r.angkatan ?? r.cohort_year ?? 2023),
+        semester: Number(r.semester ?? 1),
+        ipk: Number(r.ipk ?? 0),
+        ips: Number(r.ips ?? 0),
+        status: String(r.status ?? 'Aktif').trim() || 'Aktif',
+      })).filter((r) => r.nim && r.name)
+
+      if (!normalized.length) {
+        onError?.(new Error('File tidak berisi baris mahasiswa valid (butuh kolom nim dan nama/name).'))
+        return
+      }
+      await onImport(normalized)
+    } catch (err) {
+      onError?.(err)
+    } finally {
+      setImporting(false)
+    }
   }
 
   return (
@@ -78,15 +115,25 @@ export default function Students({ students, canManage = true, onAdd, onUpdate, 
           <p className="page-desc">Kelola data mahasiswa bimbingan yang menjadi subjek evaluasi risiko akademik.</p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <input ref={fileRef} type="file" accept=".csv,.json" style={{ display: 'none' }} onChange={handleImportFile} />
           <button className="btn btn-secondary" onClick={exportCsv}>
             <IconDownload width={16} height={16} />
             Ekspor CSV
           </button>
+          <button className="btn btn-secondary" onClick={handleExportJson}>
+            <IconDownload width={16} height={16} />
+            Ekspor JSON
+          </button>
           {canManage && (
-            <button className="btn btn-primary" onClick={openAdd}>
-              <IconPlus width={16} height={16} />
-              Tambah Mahasiswa
-            </button>
+            <>
+              <button className="btn btn-secondary" onClick={() => fileRef.current?.click()} disabled={importing}>
+                {importing ? 'Mengimpor...' : 'Impor CSV/JSON'}
+              </button>
+              <button className="btn btn-primary" onClick={openAdd}>
+                <IconPlus width={16} height={16} />
+                Tambah Mahasiswa
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -230,7 +277,7 @@ export default function Students({ students, canManage = true, onAdd, onUpdate, 
               <div>
                 <h3 className="modal-title">Hapus Mahasiswa</h3>
                 <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', marginTop: 6, lineHeight: 1.7 }}>
-                  Anda akan menghapus <strong style={{ color: 'var(--ink)' }}>{confirmDelete.name}</strong> ({confirmDelete.nim}). Tindakan ini tidak dapat dibatalkan pada mode demo.
+                  Anda akan menghapus <strong style={{ color: 'var(--ink)' }}>{confirmDelete.name}</strong> ({confirmDelete.nim}). Tindakan ini akan menghapus data dari database secara permanen.
                 </p>
               </div>
             </div>

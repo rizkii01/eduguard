@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from . import models
 from .core.security import hash_password
+from .inference import run_inference
 
 STUDENTS = [
     {"id": "S01", "nim": "2301040001", "name": "Ahmad Fauzi", "program_study": "Sistem Informasi", "cohort_year": 2023, "semester": 4, "ipk": 3.42, "ips": 3.35, "status": "Aktif"},
@@ -92,7 +93,22 @@ def seed_database(db: Session, force: bool = False):
             row = dict(data)
             row["created_at"] = datetime.strptime(row["created_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
             db.add(models.BackupLog(**row))
+    db.flush()
+    all_symptoms = db.query(models.Symptom).all()
+    all_rules = db.query(models.Rule).all()
     for data in CONSULTATIONS:
         if not db.get(models.Consultation, data["id"]):
-            db.add(models.Consultation(**{**data, "evaluator_name": "Dr. Rina Wulandari, M.Kom.", "trace_json": []}))
+            res = run_inference(data["facts_json"], all_symptoms, all_rules)
+            db.add(models.Consultation(
+                id=data["id"],
+                student_id=data["student_id"],
+                semester=data["semester"],
+                final_risk_level=res["finalRisk"],
+                final_cf=res["finalCf"],
+                triggered_rules_json=[t["ruleCode"] for t in res["triggered"]],
+                trace_json=res["triggered"],
+                facts_json=data["facts_json"],
+                recommendation=res["recommendation"],
+                evaluator_name="Dr. Rina Wulandari, M.Kom.",
+            ))
     db.commit()

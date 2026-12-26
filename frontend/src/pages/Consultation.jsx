@@ -17,12 +17,7 @@ function RiskBadge({ level }) {
   return <span className={`badge ${cls}`}><span className="badge-dot" />{level}</span>
 }
 
-function formatDate(iso) {
-  const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
-}
-
-export default function Consultation({ user, students, symptoms, rules, onSave, onError }) {
+export default function Consultation({ students, symptoms, onSave, onError }) {
   const [studentId, setStudentId] = useState('')
   const [semester, setSemester] = useState('2025/2026 Genap')
   const [facts, setFacts] = useState({}) // code -> cfUser
@@ -236,10 +231,14 @@ export default function Consultation({ user, students, symptoms, rules, onSave, 
                         <span className="v">{result.triggered.length}</span>
                       </div>
                       <div className="result-summary-item">
+                        <span className="k">CF Rendah</span>
+                        <span className="v mono">{formatCf(result.byLevel.Rendah)}</span>
+                      </div>
+                      <div className="result-summary-item">
                         <span className="k">CF Sedang</span>
                         <span className="v mono">{formatCf(result.byLevel.Sedang)}</span>
                       </div>
-                      <div className="result-summary-item">
+                      <div className="result-summary-item" style={{ gridColumn: '1 / -1' }}>
                         <span className="k">CF Tinggi</span>
                         <span className="v mono">{formatCf(result.byLevel.Tinggi)}</span>
                       </div>

@@ -9,6 +9,7 @@
 *.sqlite
 *.sqlite3
 *backup*.json
+backups/
 
 # Python
 __pycache__/

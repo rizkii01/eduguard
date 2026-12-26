@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconServer, IconDatabase, IconCheckCircle, IconClock, IconActivity, IconShieldCheck } from '../components/Icons'
+import { IconServer, IconDatabase, IconCheckCircle, IconClock, IconActivity, IconShieldCheck, IconDownload } from '../components/Icons'
 import { api } from '../lib/api'
 
 function StatusPill({ ok, label }) {
@@ -11,9 +11,27 @@ function StatusPill({ ok, label }) {
   )
 }
 
-export default function CloudStatus({ backups, apiOnline = true, onRefresh }) {
+function formatUptime(sec) {
+  if (sec === null || sec === undefined) return '—'
+  if (sec < 60) return `${sec} dtk`
+  if (sec < 3600) return `${Math.floor(sec / 60)} mnt`
+  return `${Math.floor(sec / 3600)} jam ${Math.floor((sec % 3600) / 60)} mnt`
+}
+
+export default function CloudStatus({ backups, canManage = false, apiOnline = true, onRefresh, onCreateBackup, onError }) {
   const [health, setHealth] = useState(null)
   const [latencyMs, setLatencyMs] = useState(null)
+  const [backingUp, setBackingUp] = useState(false)
+
+  const checkHealth = () => {
+    const start = performance.now()
+    return api.health()
+      .then((h) => {
+        setHealth(h)
+        setLatencyMs(Math.round(performance.now() - start))
+      })
+      .catch(() => { setHealth(null); setLatencyMs(null) })
+  }
 
   useEffect(() => {
     let active = true
@@ -24,24 +42,48 @@ export default function CloudStatus({ backups, apiOnline = true, onRefresh }) {
         setHealth(h)
         setLatencyMs(Math.round(performance.now() - start))
       })
-      .catch(() => { if (active) setHealth(null) })
+      .catch(() => { if (active) { setHealth(null); setLatencyMs(null) } })
     return () => { active = false }
   }, [])
 
+  const handleRefresh = () => {
+    checkHealth()
+    onRefresh?.()
+  }
+
+  const handleBackupNow = async () => {
+    if (!onCreateBackup) return
+    setBackingUp(true)
+    try {
+      await onCreateBackup()
+    } catch { /* error handled by App */ }
+    finally { setBackingUp(false) }
+  }
+
+  const handleDownload = async (b) => {
+    try {
+      await api.downloadBackup(b.id, b.fileName)
+    } catch (err) {
+      onError?.(err)
+    }
+  }
+
   const dbConnected = health?.database === 'connected'
+  const dbEngine = health?.db_engine || 'Database'
+  const dbLatency = health?.db_latency_ms !== null && health?.db_latency_ms !== undefined ? `${health.db_latency_ms} ms` : '—'
 
   const services = [
-    { name: 'Backend API (FastAPI)', status: health?.api === 'online' ? 'Online' : 'Offline', ok: health?.api === 'online', detail: 'GET /health', latency: latencyMs !== null ? `${latencyMs} ms` : '—', note: 'Mesin inferensi & autentikasi JWT' },
-    { name: 'Database (PostgreSQL)', status: dbConnected ? 'Terhubung' : 'Terputus', ok: dbConnected, detail: 'SQLAlchemy + psycopg3', latency: dbConnected ? '< 50 ms' : '—', note: 'Data master, knowledge base, riwayat' },
+    { name: 'Backend API (FastAPI)', status: health?.api === 'online' ? 'Online' : 'Offline', ok: health?.api === 'online', detail: `GET /health · Uptime ${formatUptime(health?.uptime_seconds)}`, latency: latencyMs !== null ? `${latencyMs} ms` : '—', note: 'Mesin inferensi & autentikasi JWT' },
+    { name: `Database (${dbEngine})`, status: dbConnected ? 'Terhubung' : 'Terputus', ok: dbConnected, detail: 'SQLAlchemy + psycopg3 (SELECT 1)', latency: dbLatency, note: 'Data master, knowledge base, riwayat' },
     { name: 'Frontend Web (React)', status: 'Online', ok: true, detail: 'Vite build · Static serve', latency: '—', note: 'Antarmuka pengguna' },
-    { name: 'Object Storage (Backup)', status: 'Tercatat', ok: true, detail: 'Log backup di tabel backup_logs', latency: '—', note: 'Siap dihubungkan ke S3/R2 saat deployment' },
+    { name: 'Penyimpanan Backup', status: backups.some((b) => String(b.storage).startsWith('local')) ? 'Aktif (Lokal)' : 'Siap S3/R2', ok: true, detail: 'JSON snapshot di backend/backups', latency: '—', note: 'Dapat diarahkan ke Cloudflare R2 / MinIO saat deploy' },
   ]
 
   const metrics = [
-    { label: 'Status API', value: health?.api === 'online' ? 'Online' : 'Offline', icon: IconActivity, tone: health?.api === 'online' ? 'teal' : 'rose' },
-    { label: 'Latensi /health', value: latencyMs !== null ? `${latencyMs} ms` : '—', icon: IconClock, tone: 'blue' },
-    { label: 'Koneksi Database', value: dbConnected ? 'Terhubung' : 'Terputus', icon: IconDatabase, tone: dbConnected ? 'green' : 'rose' },
-    { label: 'Autentikasi', value: 'JWT + bcrypt', icon: IconShieldCheck, tone: 'teal' },
+    { label: 'Status API', value: health?.api === 'online' ? 'Online' : 'Offline', icon: IconActivity, tone: health?.api === 'online' ? 'teal' : 'rose', sub: `Uptime: ${formatUptime(health?.uptime_seconds)}` },
+    { label: 'Latensi /health', value: latencyMs !== null ? `${latencyMs} ms` : '—', icon: IconClock, tone: 'blue', sub: `DB query: ${dbLatency}` },
+    { label: `DB (${dbEngine})`, value: dbConnected ? 'Terhubung' : 'Terputus', icon: IconDatabase, tone: dbConnected ? 'green' : 'rose', sub: 'Koneksi aktual dari /health' },
+    { label: 'Autentikasi', value: 'JWT + bcrypt', icon: IconShieldCheck, tone: 'teal', sub: 'CORS & rate limit aktif' },
   ]
 
   const lastBackup = backups[0]
@@ -58,12 +100,17 @@ export default function CloudStatus({ backups, apiOnline = true, onRefresh }) {
             Ringkasan status layanan, konfigurasi deployment, dan riwayat pencadangan. Halaman ini menyiapkan bukti monitoring untuk laporan Cloud Computing.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span className={`badge ${apiOnline ? 'badge-risk-rendah' : 'badge-risk-tinggi'}`} style={{ padding: '8px 12px' }}>
             <span className="badge-dot" />
             {apiOnline ? 'Live · API & DB' : 'API terputus'}
           </span>
-          <button className="btn btn-secondary" onClick={onRefresh}>Muat Ulang</button>
+          {canManage && (
+            <button className="btn btn-primary" onClick={handleBackupNow} disabled={backingUp}>
+              {backingUp ? 'Membuat Backup...' : 'Jalankan Backup'}
+            </button>
+          )}
+          <button className="btn btn-secondary" onClick={handleRefresh}>Muat Ulang</button>
         </div>
       </div>
 
@@ -77,7 +124,7 @@ export default function CloudStatus({ backups, apiOnline = true, onRefresh }) {
                 <div className={`stat-icon ${m.tone}`}><Icon width={18} height={18} /></div>
               </div>
               <div className="stat-value" style={{ fontSize: '1.7rem' }}>{m.value}</div>
-              <div className="stat-meta">Monitoring demonstrasi</div>
+              <div className="stat-meta">{m.sub}</div>
             </div>
           )
         })}
@@ -157,6 +204,7 @@ export default function CloudStatus({ backups, apiOnline = true, onRefresh }) {
                 <th>Ukuran</th>
                 <th>Waktu</th>
                 <th>Status</th>
+                {canManage && <th style={{ width: 80, textAlign: 'right' }}>Unduh</th>}
               </tr>
             </thead>
             <tbody>
@@ -168,6 +216,15 @@ export default function CloudStatus({ backups, apiOnline = true, onRefresh }) {
                   <td className="mono" style={{ color: 'var(--ink-muted)' }}>{b.sizeKb.toLocaleString('id-ID')} KB</td>
                   <td className="mono" style={{ color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>{b.createdAt}</td>
                   <td><StatusPill ok={b.status === 'Berhasil'} label={b.status} /></td>
+                  {canManage && (
+                    <td style={{ textAlign: 'right' }}>
+                      {String(b.storage).startsWith('local') ? (
+                        <button className="icon-btn" aria-label={`Unduh ${b.fileName}`} onClick={() => handleDownload(b)}>
+                          <IconDownload width={16} height={16} />
+                        </button>
+                      ) : <span className="faint" style={{ fontSize: '0.72rem' }}>—</span>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
