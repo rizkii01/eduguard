@@ -1,10 +1,10 @@
-// Jika VITE_API_URL tidak diset -> lokal development (http://127.0.0.1:8000).
-// Jika diset kosong ("" saat Docker/Nginx) -> same-origin, proxied via /api dan /health.
+// Lokal dev (npm run dev) -> http://127.0.0.1:8000.
+// Production (Docker/Nginx atau Vercel proxy) tanpa VITE_API_URL -> same-origin ("").
 const RAW_URL = import.meta.env.VITE_API_URL
 
 const BASE_URL = (
   RAW_URL === undefined
-    ? "http://127.0.0.1:8000"
+    ? (import.meta.env.DEV ? "http://127.0.0.1:8000" : "")
     : RAW_URL.trim()
 ).replace(/\/$/, "");
 
@@ -49,7 +49,7 @@ export async function request(path, { method = 'GET', body, auth = true } = {}) 
 }
 
 export const api = {
-  health: () => request('/health', { auth: false }),
+  health: () => request('/api/status', { auth: false }),
   login: (email, password) => request('/api/auth/login', { method: 'POST', body: { email, password }, auth: false }),
   me: () => request('/api/auth/me'),
   stats: () => request('/api/stats'),

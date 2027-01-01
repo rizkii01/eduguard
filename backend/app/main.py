@@ -98,6 +98,7 @@ async def rate_limit_and_metrics(request: Request, call_next):
 
 # ---------- Health & Monitoring (Cloud) ----------
 @app.get("/health", tags=["Cloud"])
+@app.get("/api/status", tags=["Cloud"])
 def health(db: Session = Depends(get_db)):
     db_latency_ms = None
     try:

@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://eduguard-api-fcq0.onrender.com/api/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://eduguard-api-fcq0.onrender.com/health"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

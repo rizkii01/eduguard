@@ -91,11 +91,11 @@ export default function CloudStatus({ backups, canManage = false, apiOnline = tr
   }
 
   const dbConnected = health?.database === 'connected'
-  const dbEngine = health?.db_engine || 'Database'
+  const dbEngine = health?.db_engine || (health ? 'Database' : 'Belum terhubung')
   const dbLatency = health?.db_latency_ms !== null && health?.db_latency_ms !== undefined ? `${health.db_latency_ms} ms` : '—'
 
   const services = [
-    { name: 'Backend API (FastAPI)', status: health?.api === 'online' ? 'Online' : 'Offline', ok: health?.api === 'online', detail: `GET /health · Uptime ${formatUptime(health?.uptime_seconds)}`, latency: latencyMs !== null ? `${latencyMs} ms` : '—', note: 'Mesin inferensi & autentikasi JWT' },
+    { name: 'Backend API (FastAPI)', status: health?.api === 'online' ? 'Online' : 'Offline', ok: health?.api === 'online', detail: `GET /api/status · Uptime ${formatUptime(health?.uptime_seconds)}`, latency: latencyMs !== null ? `${latencyMs} ms` : '—', note: 'Mesin inferensi & autentikasi JWT' },
     { name: `Database (${dbEngine})`, status: dbConnected ? 'Terhubung' : 'Terputus', ok: dbConnected, detail: 'SQLAlchemy + psycopg3 (SELECT 1)', latency: dbLatency, note: 'Data master, knowledge base, riwayat' },
     { name: 'Frontend Web (React)', status: 'Online', ok: true, detail: 'Vite build · Static serve', latency: '—', note: 'Antarmuka pengguna' },
     { name: 'Penyimpanan Backup', status: backups.some((b) => String(b.storage).startsWith('local')) ? 'Aktif (Lokal)' : 'Siap S3/R2', ok: true, detail: 'JSON snapshot di backend/backups', latency: '—', note: 'Dapat diarahkan ke Cloudflare R2 / MinIO saat deploy' },
