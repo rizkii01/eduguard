@@ -18,13 +18,17 @@ function formatUptime(sec) {
   return `${Math.floor(sec / 3600)} jam ${Math.floor((sec % 3600) / 60)} mnt`
 }
 
-export default function CloudStatus({ backups, canManage = false, apiOnline = true, onRefresh, onCreateBackup, onError }) {
+export default function CloudStatus({ backups, canManage = false, apiOnline = true, onRefresh, onCreateBackup, onSuccess, onError }) {
   const [health, setHealth] = useState(null)
+  const [sysMetrics, setSysMetrics] = useState(null)
   const [latencyMs, setLatencyMs] = useState(null)
   const [backingUp, setBackingUp] = useState(false)
+  const [confirmRestore, setConfirmRestore] = useState(null)
+  const [restoring, setRestoring] = useState(false)
 
   const checkHealth = () => {
     const start = performance.now()
+    api.systemMetrics().then(setSysMetrics).catch(() => setSysMetrics(null))
     return api.health()
       .then((h) => {
         setHealth(h)
@@ -43,6 +47,9 @@ export default function CloudStatus({ backups, canManage = false, apiOnline = tr
         setLatencyMs(Math.round(performance.now() - start))
       })
       .catch(() => { if (active) { setHealth(null); setLatencyMs(null) } })
+    api.systemMetrics()
+      .then((m) => { if (active) setSysMetrics(m) })
+      .catch(() => { if (active) setSysMetrics(null) })
     return () => { active = false }
   }, [])
 
@@ -65,6 +72,21 @@ export default function CloudStatus({ backups, canManage = false, apiOnline = tr
       await api.downloadBackup(b.id, b.fileName)
     } catch (err) {
       onError?.(err)
+    }
+  }
+
+  const handleRestore = async () => {
+    if (!confirmRestore) return
+    setRestoring(true)
+    try {
+      const res = await api.restoreBackup(confirmRestore.id)
+      onSuccess?.(res?.message || 'Restore database berhasil')
+      setConfirmRestore(null)
+      onRefresh?.()
+    } catch (err) {
+      onError?.(err)
+    } finally {
+      setRestoring(false)
     }
   }
 
@@ -175,7 +197,10 @@ export default function CloudStatus({ backups, canManage = false, apiOnline = tr
             <div className="config-row"><span className="config-k">Database</span><span className="config-v">PostgreSQL (Cloud Managed)</span></div>
             <div className="config-row"><span className="config-k">Object Storage</span><span className="config-v">S3-Compatible (backup & export)</span></div>
             <div className="config-row"><span className="config-k">Keamanan</span><span className="config-v">bcrypt/Argon2, JWT, env secrets, CORS, rate limit</span></div>
-            <div className="config-row"><span className="config-k">Monitoring</span><span className="config-v">Health check, Docker stats, uptime check</span></div>
+            <div className="config-row"><span className="config-k">Monitoring</span><span className="config-v">Health check, runtime metrics, Docker stats</span></div>
+            <div className="config-row"><span className="config-k">Total Request API</span><span className="config-v mono">{sysMetrics ? sysMetrics.requests_total : '—'}</span></div>
+            <div className="config-row"><span className="config-k">Request Error (4xx/5xx)</span><span className="config-v mono">{sysMetrics ? sysMetrics.requests_error : '—'}</span></div>
+            <div className="config-row"><span className="config-k">Rata-rata Latensi API</span><span className="config-v mono">{sysMetrics ? `${sysMetrics.avg_latency_ms} ms` : '—'}</span></div>
           </div>
           <div className="deploy-note">
             <IconCheckCircle width={16} height={16} />
@@ -204,7 +229,7 @@ export default function CloudStatus({ backups, canManage = false, apiOnline = tr
                 <th>Ukuran</th>
                 <th>Waktu</th>
                 <th>Status</th>
-                {canManage && <th style={{ width: 80, textAlign: 'right' }}>Unduh</th>}
+                {canManage && <th style={{ width: 140, textAlign: 'right' }}>Aksi</th>}
               </tr>
             </thead>
             <tbody>
@@ -219,9 +244,14 @@ export default function CloudStatus({ backups, canManage = false, apiOnline = tr
                   {canManage && (
                     <td style={{ textAlign: 'right' }}>
                       {String(b.storage).startsWith('local') ? (
-                        <button className="icon-btn" aria-label={`Unduh ${b.fileName}`} onClick={() => handleDownload(b)}>
-                          <IconDownload width={16} height={16} />
-                        </button>
+                        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          <button className="icon-btn" aria-label={`Unduh ${b.fileName}`} title="Unduh JSON" onClick={() => handleDownload(b)}>
+                            <IconDownload width={16} height={16} />
+                          </button>
+                          <button className="btn btn-secondary btn-sm" onClick={() => setConfirmRestore(b)}>
+                            Restore
+                          </button>
+                        </div>
                       ) : <span className="faint" style={{ fontSize: '0.72rem' }}>—</span>}
                     </td>
                   )}
@@ -231,6 +261,27 @@ export default function CloudStatus({ backups, canManage = false, apiOnline = tr
           </table>
         </div>
       </div>
+
+      {confirmRestore && (
+        <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirmRestore(null) }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Konfirmasi restore database" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <div>
+                <h3 className="modal-title">Pulihkan Database (Restore)</h3>
+                <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', marginTop: 6, lineHeight: 1.7 }}>
+                  Seluruh data tabel saat ini akan diganti dengan isi backup <strong style={{ color: 'var(--ink)' }}>{confirmRestore.fileName}</strong>. File diverifikasi dengan checksum SHA-256 sebelum dipulihkan.
+                </p>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={() => setConfirmRestore(null)}>Batal</button>
+              <button className="btn btn-danger" onClick={handleRestore} disabled={restoring}>
+                {restoring ? 'Memulihkan...' : 'Ya, Restore'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <style>{`
         .cloud-grid {

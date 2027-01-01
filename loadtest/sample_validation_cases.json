@@ -1,0 +1,17 @@
+[
+  { "id": "U01", "description": "IPS < 2.00, hadir < 75%, IPK < 2.50", "facts": { "G01": 1.0, "G03": 1.0, "G09": 1.0 }, "expert_label": "Tinggi" },
+  { "id": "U02", "description": "SP + IPK < 2.50", "facts": { "G05": 1.0, "G09": 1.0 }, "expert_label": "Tinggi" },
+  { "id": "U03", "description": "IPS < 2.00 + mengulang >= 2 MK", "facts": { "G01": 0.8, "G06": 1.0 }, "expert_label": "Tinggi" },
+  { "id": "U04", "description": "Mengulang >= 2 MK + tidak ikut UTS/UAS", "facts": { "G06": 0.8, "G10": 0.8 }, "expert_label": "Tinggi" },
+  { "id": "U05", "description": "Semua gejala risiko tinggi", "facts": { "G01": 1.0, "G03": 1.0, "G05": 1.0, "G06": 1.0, "G09": 1.0, "G10": 1.0 }, "expert_label": "Tinggi" },
+  { "id": "U06", "description": "IPS turun + tugas telat + LMS pasif", "facts": { "G02": 0.8, "G04": 0.8, "G08": 0.6 }, "expert_label": "Sedang" },
+  { "id": "U07", "description": "Kehadiran < 75% + tugas telat", "facts": { "G03": 0.8, "G04": 0.8 }, "expert_label": "Sedang" },
+  { "id": "U08", "description": "SKS > 22 saat IPS < 2.75 + IPS turun", "facts": { "G07": 0.8, "G02": 0.8 }, "expert_label": "Sedang" },
+  { "id": "U09", "description": "LMS pasif + tugas telat", "facts": { "G08": 0.8, "G04": 0.6 }, "expert_label": "Sedang" },
+  { "id": "U10", "description": "Kombinasi sedang kuat", "facts": { "G02": 1.0, "G03": 0.6, "G04": 0.8, "G07": 0.6 }, "expert_label": "Sedang" },
+  { "id": "U11", "description": "Hanya IPS turun ringan", "facts": { "G02": 0.6 }, "expert_label": "Rendah" },
+  { "id": "U12", "description": "Hanya LMS pasif", "facts": { "G08": 0.8 }, "expert_label": "Rendah" },
+  { "id": "U13", "description": "Tidak ada gejala", "facts": {}, "expert_label": "Rendah" },
+  { "id": "U14", "description": "Hanya tugas terlambat 1 gejala ringan", "facts": { "G04": 0.4 }, "expert_label": "Rendah" },
+  { "id": "U15", "description": "Hanya beban SKS berlebih tanpa gejala lain", "facts": { "G07": 0.4 }, "expert_label": "Rendah" }
+]

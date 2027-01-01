@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend,
+  PieChart, Pie, Cell,
 } from 'recharts'
 import { IconUsers, IconAlert, IconCheckCircle, IconClipboard, IconChevronRight, IconActivity } from '../components/Icons'
 
@@ -53,7 +53,7 @@ export default function Dashboard({ stats, consultations }) {
     ]
   }, [consultations])
 
-  const monthlyTrend = useMemo(() => {
+  const [recentMonths] = useState(() => {
     const now = new Date()
     const months = []
     for (let i = 5; i >= 0; i--) {
@@ -61,16 +61,20 @@ export default function Dashboard({ stats, consultations }) {
       months.push({
         key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
         bulan: d.toLocaleDateString('id-ID', { month: 'short' }),
-        Rendah: 0, Sedang: 0, Tinggi: 0,
       })
     }
+    return months
+  })
+
+  const monthlyTrend = useMemo(() => {
+    const months = recentMonths.map((m) => ({ ...m, Rendah: 0, Sedang: 0, Tinggi: 0 }))
     for (const c of consultations) {
       const key = String(c.date || '').slice(0, 7)
       const bucket = months.find((m) => m.key === key)
       if (bucket && bucket[c.risk] !== undefined) bucket[c.risk] += 1
     }
     return months
-  }, [consultations])
+  }, [consultations, recentMonths])
 
   return (
     <div>

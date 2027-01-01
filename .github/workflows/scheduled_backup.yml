@@ -1,0 +1,33 @@
+name: Scheduled Database Backup
+
+on:
+  schedule:
+    - cron: "0 19 * * *" # Setiap hari 02:00 WIB (19:00 UTC)
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run backup script
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          mkdir -p backups
+          python scripts/backup_restore.py backup backups/eduguard_db_latest.json
+
+      - name: Upload backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eduguard-db-backup-${{ github.run_id }}
+          path: backups/eduguard_db_latest.json
+          retention-days: 14

@@ -8,6 +8,7 @@ import Students from './pages/Students'
 import KnowledgeBase from './pages/KnowledgeBase'
 import History from './pages/History'
 import CloudStatus from './pages/CloudStatus'
+import Users from './pages/Users'
 import { api, getToken, setToken, ApiError } from './lib/api'
 
 const AUTH_KEY = 'eduguard_auth'
@@ -38,11 +39,11 @@ export default function App() {
   const [notice, setNotice] = useState(null) // {type:'error'|'success', text}
   const [apiOnline, setApiOnline] = useState(true)
 
-  const showError = (err) => {
+  const showError = useCallback((err) => {
     const text = err instanceof ApiError ? err.message : 'Terjadi kesalahan yang tidak terduga'
     setNotice({ type: 'error', text })
-  }
-  const showSuccess = (text) => setNotice({ type: 'success', text })
+  }, [])
+  const showSuccess = useCallback((text) => setNotice({ type: 'success', text }), [])
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -63,7 +64,7 @@ export default function App() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [showError])
 
   // Re-validate token & load real data on reload
   useEffect(() => {
@@ -278,8 +279,17 @@ export default function App() {
                 apiOnline={apiOnline}
                 onRefresh={loadAll}
                 onCreateBackup={handleCreateBackup}
+                onSuccess={showSuccess}
                 onError={showError}
               />
+            }
+          />
+          <Route
+            path="pengguna"
+            element={
+              user?.role === 'Admin / Pakar'
+                ? <Users currentUser={user} onSuccess={showSuccess} onError={showError} />
+                : <Navigate to="/" replace />
             }
           />
         </Route>

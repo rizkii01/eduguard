@@ -2,10 +2,10 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import {
   IconLayout, IconClipboard, IconUsers, IconBook, IconHistory, IconServer,
-  IconLogout, IconShield, IconMenu, IconBell, IconSearch, IconX, IconCheckCircle, IconAlert,
+  IconLogout, IconShield, IconMenu, IconSearch, IconX, IconCheckCircle, IconAlert, IconShieldCheck,
 } from '../components/Icons'
 
-const navItems = [
+const baseNavItems = [
   { to: '/', label: 'Dashboard', icon: IconLayout, end: true },
   { to: '/konsultasi', label: 'Konsultasi & Deteksi', icon: IconClipboard },
   { to: '/mahasiswa', label: 'Data Mahasiswa', icon: IconUsers },
@@ -21,11 +21,17 @@ const titles = {
   '/basis-pengetahuan': 'Basis Pengetahuan',
   '/riwayat': 'Riwayat Evaluasi',
   '/infrastruktur': 'Status & Infrastruktur Cloud',
+  '/pengguna': 'Manajemen Akun Pengguna',
 }
 
 export default function Layout({ user, onLogout, notice, onDismissNotice, apiOnline, loading, onRefresh }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const location = useLocation()
+  const navItems = useMemo(() => (
+    user?.role === 'Admin / Pakar'
+      ? [...baseNavItems, { to: '/pengguna', label: 'Manajemen Akun', icon: IconShieldCheck }]
+      : baseNavItems
+  ), [user?.role])
 
   const pageTitle = useMemo(() => titles[location.pathname] || 'EduGuard', [location.pathname])
 

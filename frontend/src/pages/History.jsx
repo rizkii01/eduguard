@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { IconSearch, IconDownload, IconEye, IconX } from '../components/Icons'
-import { exportCsv as downloadCsv, exportJson } from '../lib/csv'
+import { exportCsv as downloadCsv, exportJson, parseCsvObjects } from '../lib/csv'
 
 function RiskBadge({ level }) {
   const cls = level === 'Tinggi' ? 'badge-risk-tinggi' : level === 'Sedang' ? 'badge-risk-sedang' : 'badge-risk-rendah'
@@ -50,10 +50,29 @@ export default function History({ consultations, onBatchImport, onError }) {
     if (!file || !onBatchImport) return
     setImporting(true)
     try {
-      const parsed = JSON.parse(await file.text())
-      const items = Array.isArray(parsed) ? parsed : parsed.items || []
+      const text = await file.text()
+      let items = []
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        const rows = parseCsvObjects(text)
+        items = rows.map((r) => {
+          const facts = {}
+          Object.entries(r).forEach(([k, v]) => {
+            if (/^g\d+$/i.test(k) && v !== '' && Number(v) > 0) {
+              facts[k.toUpperCase()] = Number(v)
+            }
+          })
+          return {
+            student_id: String(r.student_id ?? r.nim ?? '').trim(),
+            semester: String(r.semester ?? '2025/2026 Genap').trim() || '2025/2026 Genap',
+            facts,
+          }
+        }).filter((it) => it.student_id)
+      } else {
+        const parsed = JSON.parse(text)
+        items = Array.isArray(parsed) ? parsed : parsed.items || []
+      }
       if (!items.length) {
-        onError?.(new Error('File JSON kosong. Format: [{"student_id":"S01","semester":"2025/2026 Genap","facts":{"G01":1.0}}]'))
+        onError?.(new Error('File kosong atau format tidak valid. JSON: [{"student_id":"S01","semester":"2025/2026 Genap","facts":{"G01":1.0}}] atau CSV dengan kolom student_id,semester,G01,G02,...'))
         return
       }
       await onBatchImport(items)
@@ -74,8 +93,8 @@ export default function History({ consultations, onBatchImport, onError }) {
           <h1 className="page-title">Riwayat Evaluasi</h1>
           <p className="page-desc">Lihat hasil konsultasi yang tersimpan, termasuk tingkat risiko, CF, rule yang terpicu, dan rekomendasi.</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <input ref={fileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleBatchJson} />
+        <div className="no-print" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <input ref={fileRef} type="file" accept=".json,.csv" style={{ display: 'none' }} onChange={handleBatchJson} />
           <button className="btn btn-secondary" onClick={exportCsv}>
             <IconDownload width={16} height={16} />
             Ekspor CSV
@@ -84,9 +103,12 @@ export default function History({ consultations, onBatchImport, onError }) {
             <IconDownload width={16} height={16} />
             Ekspor JSON
           </button>
+          <button className="btn btn-secondary" onClick={() => window.print()}>
+            Cetak / PDF
+          </button>
           {onBatchImport && (
             <button className="btn btn-primary" onClick={() => fileRef.current?.click()} disabled={importing}>
-              {importing ? 'Memproses...' : 'Impor Batch JSON'}
+              {importing ? 'Memproses...' : 'Impor Batch CSV/JSON'}
             </button>
           )}
         </div>

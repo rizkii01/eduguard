@@ -135,24 +135,33 @@ Nginx bertindak sebagai reverse proxy: `/api/*` dan `/health` diteruskan ke cont
 
 ---
 
-## 8. Pengujian
+## 8. Pengujian & Validasi
 
 ```powershell
-# Smoke test end-to-end API (login, CRUD, diagnosa, simpan, cek peran)
-cd D:\EDUGUARD\backend
-python smoke_test.py
+# Automated unit/PRD test backend (SQLite in-memory, aman tanpa menyentuh Neon)
+backend\.venv\Scripts\python.exe backend\tests\test_api_prd.py
 
-# Validasi kasus pakar: bandingkan hasil /api/diagnose dengan penilaian dosen
-# Uji beban: k6 / Locust ke POST /api/consultations (20, 50, 100 VU)
+# Smoke test end-to-end API (pastikan backend berjalan di 127.0.0.1:8000)
+cd D:\ProjekApp\eduguard\backend
+.\.venv\Scripts\python.exe smoke_test.py
+
+# Validasi akurasi sistem pakar (15 skenario draf — sesuaikan dengan penilaian dosen/pakar)
+backend\.venv\Scripts\python.exe scripts\validate_expert_cases.py loadtest\sample_validation_cases.json
+
+# Uji beban (20, 50, 100 VU)
+k6 run loadtest\k6_diagnose.js
+# atau: locust -f loadtest\locustfile.py --host=http://127.0.0.1:8000
 ```
+
+Backup terjadwal otomatis tersedia di `scripts/scheduled_backup.ps1` (Windows Task Scheduler) dan `.github/workflows/scheduled_backup.yml` (GitHub Actions — tambahkan `DATABASE_URL` pada repository Secrets).
 
 ---
 
 ## 9. Catatan Keamanan
 
-- Kata sandi di-hash dengan **bcrypt**, token memakai **JWT**.
-- `JWT_SECRET` & `DATABASE_URL` disimpan di environment variables (`.env`), **tidak di-hardcode**.
-- CORS dibatasi lewat `CORS_ORIGINS`.
-- Rate limiting dasar: 180 req/menit per IP untuk `/api/*`.
-- Operasi tulis basis pengetahuan & hapus mahasiswa hanya untuk `Admin / Pakar` (403 untuk Dosen Wali).
-"# eduguard" 
+- Kata sandi di-hash dengan **bcrypt**, token memakai **JWT**, dan `APP_ENV=production` menolak `JWT_SECRET` default/pendek.
+- `JWT_SECRET` & `DATABASE_URL` disimpan di environment variables (`.env`), **tidak di-commit**.
+- Backup JSON menyertakan checksum **SHA-256** yang diverifikasi sebelum restore, serta reset sequence PostgreSQL `users.id`.
+- CORS dibatasi lewat `CORS_ORIGINS`; Nginx menyertakan security headers dasar.
+- Rate limiting: 180 req/menit per IP (mendukung `X-Forwarded-For`) untuk `/api/*`.
+- Operasi tulis mahasiswa, basis pengetahuan, manajemen akun, dan backup/restore hanya untuk `Admin / Pakar` (`403` untuk Dosen Wali).

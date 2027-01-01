@@ -1,6 +1,7 @@
 import time
 import uuid
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,22 +10,35 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from . import models, schemas
-from .backup_utils import BACKUP_DIR, dump_database_to_file
+from .backup_utils import BACKUP_DIR, dump_database_to_file, restore_database_from_file
 from .core.config import CORS_ORIGINS
 from .core.database import Base, engine, get_db
-from .core.security import create_access_token, get_current_user, require_admin, verify_password
+from .core.security import create_access_token, get_current_user, hash_password, require_admin, verify_password
 from .inference import run_inference
 from .seed import seed_database
 
 START_TIME = time.monotonic()
 VALID_RISK_LEVELS = {"Rendah", "Sedang", "Tinggi"}
+VALID_ROLES = {"Dosen Wali", "Admin / Pakar"}
 
 Base.metadata.create_all(bind=engine)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    db = next(get_db())
+    try:
+        seed_database(db)
+    finally:
+        db.close()
+    yield
+
 
 app = FastAPI(
     title="EduGuard API",
     description="API Sistem Pakar Deteksi Risiko Akademik Mahasiswa (Forward Chaining + Certainty Factor)",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -35,33 +49,51 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Rate limiting dasar (Cloud security): max 180 permintaan / menit per IP untuk /api/*
+# Rate limiting dasar & metrik respons sistem (Cloud security & FR-07)
 _rate_hits: dict[str, deque] = defaultdict(deque)
 RATE_LIMIT = 180
 RATE_WINDOW = 60
+_metrics = {"requests_total": 0, "requests_error": 0, "latency_sum_ms": 0.0}
+_last_prune = time.monotonic()
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
 
 @app.middleware("http")
-async def rate_limit(request: Request, call_next):
+async def rate_limit_and_metrics(request: Request, call_next):
+    global _last_prune
+    now = time.monotonic()
     if request.url.path.startswith("/api/"):
-        client = request.client.host if request.client else "unknown"
-        now = time.monotonic()
+        if now - _last_prune > RATE_WINDOW:
+            stale_ips = [ip for ip, dq in _rate_hits.items() if not dq or now - dq[-1] > RATE_WINDOW]
+            for ip in stale_ips:
+                _rate_hits.pop(ip, None)
+            _last_prune = now
+
+        client = _client_ip(request)
         hits = _rate_hits[client]
         while hits and now - hits[0] > RATE_WINDOW:
             hits.popleft()
         if len(hits) >= RATE_LIMIT:
+            _metrics["requests_total"] += 1
+            _metrics["requests_error"] += 1
             return JSONResponse(status_code=429, content={"detail": "Terlalu banyak permintaan. Coba beberapa saat lagi."})
         hits.append(now)
-    return await call_next(request)
 
-
-@app.on_event("startup")
-def on_startup():
-    db = next(get_db())
-    try:
-        seed_database(db)
-    finally:
-        db.close()
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    if request.url.path.startswith("/api/"):
+        _metrics["requests_total"] += 1
+        _metrics["latency_sum_ms"] += elapsed_ms
+        if response.status_code >= 400:
+            _metrics["requests_error"] += 1
+    return response
 
 
 # ---------- Health & Monitoring (Cloud) ----------
@@ -446,6 +478,99 @@ def download_backup(backup_id: str, db: Session = Depends(get_db), _=Depends(req
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="File backup lokal tidak tersedia (mungkin hanya log historis/eksternal)")
     return FileResponse(file_path, media_type="application/json", filename=log.file_name)
+
+
+@app.post("/api/backups/restore/{backup_id}", tags=["Cloud"])
+def restore_backup(backup_id: str, db: Session = Depends(get_db), _=Depends(require_admin)):
+    log = db.get(models.BackupLog, backup_id)
+    if not log:
+        raise HTTPException(status_code=404, detail="Log backup tidak ditemukan")
+    file_name = log.file_name
+    file_path = BACKUP_DIR / file_name
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File backup lokal tidak tersedia")
+    try:
+        restored = restore_database_from_file(db, file_path)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"message": f"Restore selesai: {restored} baris dipulihkan dari {file_name}", "restored_rows": restored}
+
+
+@app.get("/api/system/metrics", tags=["Cloud"])
+def system_metrics(db: Session = Depends(get_db), _=Depends(get_current_user)):
+    db_latency_ms = None
+    try:
+        t0 = time.perf_counter()
+        db.execute(text("SELECT 1"))
+        db_latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+    except Exception:
+        pass
+    dialect = engine.dialect.name
+    db_engine = "PostgreSQL" if dialect == "postgresql" else "SQLite" if dialect == "sqlite" else dialect
+    total = _metrics["requests_total"]
+    avg_ms = round(_metrics["latency_sum_ms"] / total, 1) if total > 0 else 0.0
+    return {
+        "uptime_seconds": round(time.monotonic() - START_TIME),
+        "requests_total": total,
+        "requests_error": _metrics["requests_error"],
+        "avg_latency_ms": avg_ms,
+        "db_engine": db_engine,
+        "db_latency_ms": db_latency_ms,
+        "backup_count": db.query(func.count(models.BackupLog.id)).scalar() or 0,
+        "active_rate_limit_ips": len(_rate_hits),
+    }
+
+
+# ---------- Users Management (FR-01) ----------
+def _make_initials(name: str) -> str:
+    parts = [p for p in name.strip().split() if p]
+    if not parts:
+        return "U"
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][0] + parts[-1][0]).upper()
+
+
+@app.get("/api/users", response_model=list[schemas.UserOut], tags=["Users"])
+def list_users(db: Session = Depends(get_db), _=Depends(require_admin)):
+    return db.query(models.User).order_by(models.User.id).all()
+
+
+@app.post("/api/users", response_model=schemas.UserOut, status_code=201, tags=["Users"])
+def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db), _=Depends(require_admin)):
+    email = payload.email.strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Email tidak valid")
+    if payload.role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail="Peran harus 'Dosen Wali' atau 'Admin / Pakar'")
+    if db.query(models.User).filter(func.lower(models.User.email) == email).first():
+        raise HTTPException(status_code=409, detail="Email sudah terdaftar")
+    name = payload.name.strip()
+    u = models.User(
+        name=name,
+        email=email,
+        password_hash=hash_password(payload.password),
+        role=payload.role,
+        initials=_make_initials(name),
+    )
+    db.add(u)
+    db.commit()
+    db.refresh(u)
+    return u
+
+
+@app.delete("/api/users/{user_id}", tags=["Users"])
+def delete_user(user_id: int, db: Session = Depends(get_db), current=Depends(require_admin)):
+    if user_id == current.id:
+        raise HTTPException(status_code=400, detail="Tidak dapat menghapus akun yang sedang digunakan")
+    u = db.get(models.User, user_id)
+    if not u:
+        raise HTTPException(status_code=404, detail="Pengguna tidak ditemukan")
+    db.query(models.Student).filter_by(advisor_id=user_id).update({"advisor_id": None})
+    db.query(models.Consultation).filter_by(evaluated_by=user_id).update({"evaluated_by": None})
+    db.delete(u)
+    db.commit()
+    return {"message": "Pengguna dihapus"}
 
 
 @app.get("/api/stats", tags=["Dashboard"])

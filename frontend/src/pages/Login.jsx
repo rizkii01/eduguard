@@ -1,14 +1,17 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { IconShield, IconCheckCircle, IconBook, IconActivity } from '../components/Icons'
+import { IconShield, IconCheckCircle, IconBook, IconActivity, IconEye, IconEyeOff } from '../components/Icons'
+
+const HIDE_DEMO_HINTS = import.meta.env.VITE_HIDE_DEMO_HINTS === 'true'
 
 export default function Login({ onLogin }) {
   const navigate = useNavigate()
   const location = useLocation()
   const from = location.state?.from?.pathname || '/'
 
-  const [email, setEmail] = useState('rina.wulandari@kampus.ac.id')
-  const [password, setPassword] = useState('dosen123')
+  const [email, setEmail] = useState(HIDE_DEMO_HINTS ? '' : 'rina.wulandari@kampus.ac.id')
+  const [password, setPassword] = useState(HIDE_DEMO_HINTS ? '' : 'dosen123')
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -101,16 +104,36 @@ export default function Login({ onLogin }) {
 
             <div>
               <label className="field-label" htmlFor="password">Kata sandi</label>
-              <input
-                id="password"
-                className="input"
-                type="password"
-                autoComplete="current-password"
-                placeholder="Masukkan kata sandi"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <div style={{ position: 'relative' }}>
+                <input
+                  id="password"
+                  className="input"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="Masukkan kata sandi"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  style={{ paddingRight: 44 }}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  title={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  className="icon-btn"
+                  style={{
+                    position: 'absolute',
+                    right: 4,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    width: 36,
+                    height: 36,
+                  }}
+                >
+                  {showPassword ? <IconEyeOff width={18} height={18} /> : <IconEye width={18} height={18} />}
+                </button>
+              </div>
             </div>
 
             <button type="submit" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', minHeight: 46 }} disabled={loading}>
@@ -118,17 +141,19 @@ export default function Login({ onLogin }) {
             </button>
           </form>
 
-          <div className="login-demo">
-            <p className="login-demo-title">Akun Seeded di Database</p>
-            <div className="login-demo-row">
-              <span>Dosen Wali</span>
-              <span>rina.wulandari@kampus.ac.id / dosen123</span>
+          {!HIDE_DEMO_HINTS && (
+            <div className="login-demo">
+              <p className="login-demo-title">Akun Seeded di Database</p>
+              <div className="login-demo-row">
+                <span>Dosen Wali</span>
+                <span>rina.wulandari@kampus.ac.id / dosen123</span>
+              </div>
+              <div className="login-demo-row">
+                <span>Admin / Pakar</span>
+                <span>admin@kampus.ac.id / admin123</span>
+              </div>
             </div>
-            <div className="login-demo-row">
-              <span>Admin / Pakar</span>
-              <span>admin@kampus.ac.id / admin123</span>
-            </div>
-          </div>
+          )}
 
           <p className="login-footer-note">
             Autentikasi memakai JWT dan kata sandi ter-hash (bcrypt). Data diambil langsung dari database.

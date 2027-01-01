@@ -528,3 +528,20 @@ a { color: inherit; text-decoration: none; }
   .card-body { padding: 18px; }
   .login-form-side { padding: 32px 20px; }
 }
+
+/* Print styles for Cetak / Simpan PDF (Riwayat Evaluasi) */
+@media print {
+  .sidebar, .topbar, .sidebar-overlay, .no-print, .filters, .notice-bar, .btn, .icon-btn {
+    display: none !important;
+  }
+  .app-shell, .main-col, .content {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+  }
+  .card {
+    border: 1px solid #D9E7E5 !important;
+    box-shadow: none !important;
+  }
+}
